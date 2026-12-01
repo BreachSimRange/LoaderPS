@@ -87,7 +87,7 @@
       <div class="section">
         <div class="section-title">Shellcode</div>
         <label for="shellcode">Shellcode (Base64 or Upload .bin)</label>
-        <textarea name="rawShellcode" id="shellcode" rows="6" required></textarea>
+        <textarea name="rawShellcode" id="shellcode" rows="6" placeholder="Paste base64 shellcode here, or choose a .bin file below"></textarea>
         <input type="file" id="binFile" name="binFile" accept=".bin">
         <span id="fileNameDisplay"></span>
       </div>
@@ -218,13 +218,28 @@
 </div>
 
   <script>
+    // Keep in sync with maxUploadBytes in handlers/handlers.go.
+    const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
+
+    function formatBytes(n) {
+      if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+      if (n >= 1024) return (n / 1024).toFixed(1) + " KB";
+      return n + " B";
+    }
+
     function validateForm() {
       const shellcode = document.getElementById("shellcode").value.trim();
+      const file = document.getElementById("binFile").files[0];
       const proc = document.getElementById("targetproc").value;
       const inject = document.getElementById("injectmethod").value;
-      
-      if (!shellcode || !proc || !inject) {
-        alert("Please enter shellcode, select injection method, and target process.");
+
+      if ((!shellcode && !file) || !proc || !inject) {
+        alert("Please provide shellcode (paste base64 or choose a .bin file), select an injection method, and a target process.");
+        return false;
+      }
+
+      if (file && file.size > MAX_UPLOAD_BYTES) {
+        alert(`File is too large (${formatBytes(file.size)}). Maximum is ${formatBytes(MAX_UPLOAD_BYTES)}.`);
         return false;
       }
 
@@ -240,30 +255,17 @@
 
     document.getElementById("binFile").addEventListener("change", function (event) {
       const file = event.target.files[0];
-      const reader = new FileReader();
       const fileNameDisplay = document.getElementById("fileNameDisplay");
       const consoleBox = document.getElementById("console");
 
       if (!file) return;
 
-      fileNameDisplay.textContent = "Loading " + file.name + "...";
-      consoleBox.innerText += `\n[+] Reading shellcode file: ${file.name}`;
-
-      reader.onload = function () {
-        const base64 = btoa(
-          new Uint8Array(reader.result).reduce((data, byte) => data + String.fromCharCode(byte), '')
-        );
-        document.getElementById("shellcode").value = base64;
-        fileNameDisplay.textContent = "Loaded: " + file.name;
-        consoleBox.innerText += `\n[+] Successfully loaded file: ${file.name}`;
-      };
-
-      reader.onerror = function () {
-        fileNameDisplay.textContent = "Error reading file.";
-        consoleBox.innerText += "\n[!] Error loading shellcode file.";
-      };
-
-      reader.readAsArrayBuffer(file);
+      // The file is uploaded as-is and encoded server-side. Do NOT base64 the
+      // contents into the textarea too: that doubled the request size and the
+      // old reduce()/btoa() approach blew up on large (e.g. 25 MB) binaries.
+      document.getElementById("shellcode").value = "";
+      fileNameDisplay.textContent = "Selected: " + file.name + " (" + formatBytes(file.size) + ")";
+      consoleBox.innerText += `\n[+] Queued shellcode file: ${file.name} (${formatBytes(file.size)})`;
     });
   </script>
 </body>
