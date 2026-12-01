@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,11 +15,36 @@ import (
 	"time"
 )
 
+const (
+	// maxUploadBytes caps the whole request body (uploaded .bin + form fields).
+	// Large shellcode (~25 MB) becomes ~34 MB once base64-encoded, so leave
+	// plenty of headroom.
+	maxUploadBytes = 128 << 20
+
+	// maxFormMemory is how much of the multipart form is buffered in RAM;
+	// larger file parts spill to temporary files. Go reserves an extra 10 MB
+	// on top of this for non-file fields (the base64 textarea), so a 25 MB
+	// binary (~34 MB base64) fits comfortably.
+	maxFormMemory = 64 << 20
+)
+
 func BuildHandler(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(10 << 20); err != nil {
-		http.Error(w, "Failed to parse form", http.StatusBadRequest)
+	// Bound the request body so a runaway upload can't exhaust memory. When
+	// the limit is exceeded the client gets a 413 instead of a dropped
+	// connection.
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+
+	if err := r.ParseMultipartForm(maxFormMemory); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			http.Error(w, fmt.Sprintf("Upload too large (limit %d MB)", maxUploadBytes>>20), http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "Failed to parse form: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Remove any temporary files created while parsing large uploads.
+	defer r.MultipartForm.RemoveAll()
 
 	rawShellcode := strings.TrimSpace(r.FormValue("rawShellcode"))
 
