@@ -100,6 +100,7 @@ working directory the server was started from).
 | `amsiInitFailed` | Reflection-set `AmsiUtils.amsiInitFailed = $true` (Matt Graeber). No P/Invoke needed. |
 | `AmsiContext` | Corrupt `amsiContext` data + null `amsiSession` via reflection. |
 | `ScanResult` | Patch `amsi!AmsiScanBuffer` prologue with `mov eax, E_INVALIDARG; ret`. |
+| `AmsiOpenSession` | Signature-scan `amsi!AmsiOpenSession` and flip its `JZ` to `JNZ` so a failed session open no longer short-circuits the scan. |
 | `PSLogPolicy` | Registry: disable `ScriptBlockLogging` + `ModuleLogging`. Requires admin. |
 
 All bypass identifiers (`AmsiUtils`, `amsiContext`, etc.) are concatenated at
